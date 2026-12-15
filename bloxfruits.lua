@@ -13,25 +13,12 @@ Features:
 Stop: getgenv().BFStarter.stop()
 ]]
 
+print("[BF] start")
+
 -- Purana instance chal raha ho to pehle band karo
 if getgenv().BFStarterLoaded and getgenv().BFStarter and type(getgenv().BFStarter.stop) == "function" then
     pcall(getgenv().BFStarter.stop)
     task.wait(0.1)
-end
-
-local SEA_PLACES = {
-    [2753915549] = 1, -- First Sea
-    [4442272183] = 2, -- Second Sea
-    [7449423635] = 3, -- Third Sea
-}
-
-local SEA = SEA_PLACES[game.PlaceId]
-if not SEA then
-    return warn("[BF] Blox Fruits place me nahi ho (PlaceId=" .. tostring(game.PlaceId) .. ")")
-end
-
-if not game:IsLoaded() then
-    game.Loaded:Wait()
 end
 
 local Players = game:GetService("Players")
@@ -40,24 +27,14 @@ local RunService = game:GetService("RunService")
 local VirtualUser = game:GetService("VirtualUser")
 
 local LocalPlayer = Players.LocalPlayer
-local Remotes = ReplicatedStorage:WaitForChild("Remotes", 30)
-local CommF = Remotes and Remotes:WaitForChild("CommF_", 30)
-if not CommF then
-    return warn("[BF] CommF_ remote nahi mila — game update hua hoga")
-end
 
-local okQuests, QuestsModule = pcall(require, ReplicatedStorage:WaitForChild("Quests", 15))
-if not okQuests or type(QuestsModule) ~= "table" then
-    warn("[BF] Quests module load fail:", QuestsModule)
-    QuestsModule = nil
-end
+local SEA_PLACES = {
+    [2753915549] = 1, -- First Sea
+    [4442272183] = 2, -- Second Sea
+    [7449423635] = 3, -- Third Sea
+}
 
-local okGuide, GuideModule = pcall(require, ReplicatedStorage:WaitForChild("GuideModule", 15))
-local NPC_MAP = {}
-if okGuide and type(GuideModule) == "table" then
-    local data = GuideModule.Data or {}
-    NPC_MAP = data.NPCs or data.NPCList or {}
-end
+local SEA = SEA_PLACES[game.PlaceId]
 
 -- ============================================================
 -- STATE
@@ -65,7 +42,8 @@ end
 
 local state = {
     running = true,
-    status = "Loaded",
+    ready = false,
+    status = "Booting...",
     autoFarm = false,
     autoHaki = false,
     autoChest = false,
@@ -89,6 +67,185 @@ local farm = {
     lastAbandon = 0,
     chestCooldown = {},
 }
+
+-- Forward declarations (GUI inke baad banta hai, functions baad me assign hote hain)
+local CommF = nil
+local QuestsModule = nil
+local NPC_MAP = {}
+local setESP, setAntiAfk, stop, renderConn
+
+-- ============================================================
+-- GUI — sabse pehle banta hai, PlayerGui me (turant visible)
+-- ============================================================
+
+local parentGui = LocalPlayer:FindFirstChild("PlayerGui")
+if not parentGui then
+    local ok, pg = pcall(function() return LocalPlayer:WaitForChild("PlayerGui", 10) end)
+    if ok then parentGui = pg end
+end
+if not parentGui then
+    local ok, hidden = pcall(gethui)
+    if ok and hidden then parentGui = hidden end
+end
+if not parentGui then
+    return warn("[BF] GUI parent nahi mila (PlayerGui/gethui)")
+end
+
+local gui = Instance.new("ScreenGui")
+gui.Name = "BFStarter"
+gui.ResetOnSpawn = false
+gui.DisplayOrder = 9999
+gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+gui.Parent = parentGui
+
+local win = Instance.new("Frame")
+win.Name = "Main"
+win.Size = UDim2.new(0, 260, 0, 440)
+win.Position = UDim2.new(0, 24, 0, 120)
+win.BackgroundColor3 = Color3.fromRGB(18, 18, 24)
+win.BorderSizePixel = 0
+win.Active = true
+win.Draggable = true
+win.Parent = gui
+
+local winCorner = Instance.new("UICorner")
+winCorner.CornerRadius = UDim.new(0, 10)
+winCorner.Parent = win
+
+local header = Instance.new("TextLabel")
+header.Size = UDim2.new(1, 0, 0, 34)
+header.BackgroundColor3 = Color3.fromRGB(26, 26, 36)
+header.BorderSizePixel = 0
+header.Text = "  Blox Fruits Starter"
+header.Font = Enum.Font.GothamBold
+header.TextSize = 14
+header.TextColor3 = Color3.fromRGB(240, 240, 248)
+header.TextXAlignment = Enum.TextXAlignment.Left
+header.Parent = win
+
+local headerCorner = Instance.new("UICorner")
+headerCorner.CornerRadius = UDim.new(0, 10)
+headerCorner.Parent = header
+
+local body = Instance.new("Frame")
+body.Position = UDim2.new(0, 0, 0, 38)
+body.Size = UDim2.new(1, 0, 1, -38)
+body.BackgroundTransparency = 1
+body.Parent = win
+
+local layout = Instance.new("UIListLayout")
+layout.Padding = UDim.new(0, 6)
+layout.SortOrder = Enum.SortOrder.LayoutOrder
+layout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+layout.Parent = body
+
+local order = 0
+local function nextOrder()
+    order = order + 1
+    return order
+end
+
+local function makeButton(text)
+    local b = Instance.new("TextButton")
+    b.Size = UDim2.new(1, -20, 0, 28)
+    b.BackgroundColor3 = Color3.fromRGB(36, 36, 48)
+    b.BorderSizePixel = 0
+    b.AutoButtonColor = true
+    b.Text = text
+    b.Font = Enum.Font.GothamMedium
+    b.TextSize = 13
+    b.TextColor3 = Color3.fromRGB(232, 232, 240)
+    b.TextXAlignment = Enum.TextXAlignment.Left
+    b.LayoutOrder = nextOrder()
+    b.Parent = body
+
+    local c = Instance.new("UICorner")
+    c.CornerRadius = UDim.new(0, 6)
+    c.Parent = b
+
+    local p = Instance.new("UIPadding")
+    p.PaddingLeft = UDim.new(0, 10)
+    p.Parent = b
+
+    return b
+end
+
+local toggleButtons = {}
+
+local function refreshToggles()
+    for key, info in pairs(toggleButtons) do
+        local on = state[key] and true or false
+        info.button.Text = info.label .. (on and "  [ON]" or "  [OFF]")
+        info.button.BackgroundColor3 = on
+            and Color3.fromRGB(26, 105, 70)
+            or Color3.fromRGB(36, 36, 48)
+    end
+end
+
+local function bindToggle(key, label, onChange)
+    local b = makeButton(label)
+    toggleButtons[key] = { button = b, label = label }
+    b.MouseButton1Click:Connect(function()
+        state[key] = not state[key]
+        if onChange then onChange(state[key]) end
+        refreshToggles()
+    end)
+    refreshToggles()
+    return b
+end
+
+bindToggle("autoFarm", "Auto Farm Level", function()
+    farm.lastStartAttempt = 0
+end)
+bindToggle("autoHaki", "Auto Haki")
+bindToggle("autoChest", "Auto Chests")
+bindToggle("autoFruit", "Auto Grab Fruit")
+bindToggle("autoStats", "Auto Stats")
+
+local statButton = makeButton("Stat: " .. state.stat)
+statButton.MouseButton1Click:Connect(function()
+    local i = table.find(STAT_LIST, state.stat) or 1
+    state.stat = STAT_LIST[(i % #STAT_LIST) + 1]
+    statButton.Text = "Stat: " .. state.stat
+end)
+
+bindToggle("esp", "Player ESP", function(on)
+    local ok = setESP and setESP(on)
+    if not ok then state.esp = false end
+end)
+bindToggle("antiAfk", "Anti AFK", function(on)
+    if setAntiAfk then setAntiAfk(on) end
+end)
+
+local statusLabel = Instance.new("TextLabel")
+statusLabel.LayoutOrder = nextOrder()
+statusLabel.Size = UDim2.new(1, -20, 0, 54)
+statusLabel.BackgroundTransparency = 1
+statusLabel.Text = "Status: Booting..."
+statusLabel.Font = Enum.Font.Gotham
+statusLabel.TextSize = 12
+statusLabel.TextColor3 = Color3.fromRGB(170, 175, 190)
+statusLabel.TextWrapped = true
+statusLabel.TextXAlignment = Enum.TextXAlignment.Left
+statusLabel.TextYAlignment = Enum.TextYAlignment.Top
+statusLabel.Parent = body
+
+local unloadButton = makeButton("Unload Script")
+unloadButton.BackgroundColor3 = Color3.fromRGB(95, 32, 36)
+unloadButton.MouseButton1Click:Connect(function()
+    if stop then stop() end
+end)
+
+task.spawn(function()
+    while state.running do
+        if statusLabel and statusLabel.Parent then
+            statusLabel.Text = "Status: " .. tostring(state.status)
+        end
+        task.wait(0.2)
+    end
+end)
+
+print("[BF] GUI created")
 
 -- ============================================================
 -- HELPERS
@@ -150,9 +307,18 @@ local function resolveQuest()
     if not lvlObj then return nil end
 
     local level = lvlObj.Value
-    local range = SEA_RANGES[SEA]
-    local best
+    local range = SEA and SEA_RANGES[SEA]
+    if not range then
+        if level < 700 then
+            range = SEA_RANGES[1]
+        elseif level < 1500 then
+            range = SEA_RANGES[2]
+        else
+            range = SEA_RANGES[3]
+        end
+    end
 
+    local best
     for questName, steps in pairs(QuestsModule) do
         if type(steps) == "table" and questName ~= "CitizenQuest" then
             for index, step in ipairs(steps) do
@@ -376,7 +542,9 @@ local function acceptQuest(quest)
 
     state.status = "Take quest: " .. quest.questName .. " #" .. quest.index
     pcall(function()
-        CommF:InvokeServer("StartQuest", quest.questName, quest.index)
+        if CommF then
+            CommF:InvokeServer("StartQuest", quest.questName, quest.index)
+        end
     end)
     task.wait(0.3)
 end
@@ -390,10 +558,14 @@ local function finishAndNext(quest)
     if not alive() then return end
 
     state.status = "Turn in + next: " .. quest.questName
-    pcall(function() CommF:InvokeServer("EndQuest") end)
+    pcall(function()
+        if CommF then CommF:InvokeServer("EndQuest") end
+    end)
     task.wait(0.2)
     pcall(function()
-        CommF:InvokeServer("StartQuest", quest.questName, quest.index)
+        if CommF then
+            CommF:InvokeServer("StartQuest", quest.questName, quest.index)
+        end
     end)
     task.wait(0.3)
 end
@@ -402,6 +574,10 @@ local function farmTick()
     if not alive() then return end
     if not QuestsModule then
         state.status = "Quests module load nahi hua"
+        return
+    end
+    if not CommF then
+        state.status = "CommF_ remote nahi mila"
         return
     end
 
@@ -569,7 +745,7 @@ local function espRemove(player)
     espObjs[player] = nil
 end
 
-local function setESP(on)
+setESP = function(on)
     if on and not hasDrawing then
         state.status = "Drawing API nahi hai"
         return false
@@ -670,7 +846,7 @@ local function updateESP()
     end
 end
 
-RunService.RenderStepped:Connect(function()
+renderConn = RunService.RenderStepped:Connect(function()
     if state.esp then
         local ok, err = pcall(updateESP)
         if not ok then
@@ -684,7 +860,7 @@ end)
 -- ============================================================
 
 local afkConn
-local function setAntiAfk(on)
+setAntiAfk = function(on)
     if afkConn then
         pcall(function() afkConn:Disconnect() end)
         afkConn = nil
@@ -703,220 +879,150 @@ end
 -- BACKGROUND LOOPS
 -- ============================================================
 
-task.spawn(function()
-    while state.running do
-        local ok, err = pcall(function()
-            if state.autoFarm then
-                farmTick()
-            elseif state.autoChest then
-                chestTick()
-            elseif state.autoFruit then
-                fruitTick()
+local function startLoops()
+    task.spawn(function()
+        while state.running do
+            local ok, err = pcall(function()
+                if state.autoFarm then
+                    farmTick()
+                elseif state.autoChest then
+                    chestTick()
+                elseif state.autoFruit then
+                    fruitTick()
+                end
+            end)
+            if not ok then
+                state.status = "Error: " .. tostring(err)
             end
-        end)
-        if not ok then
-            state.status = "Error: " .. tostring(err)
+            task.wait(0.15)
         end
-        task.wait(0.15)
-    end
-end)
-
-task.spawn(function()
-    while state.running do
-        if state.autoHaki and alive() then
-            local char = LocalPlayer.Character
-            if char and not char:FindFirstChild("HasBuso") then
-                pcall(function() CommF:InvokeServer("Buso") end)
-            end
-        end
-        task.wait(0.5)
-    end
-end)
-
-task.spawn(function()
-    while state.running do
-        if state.autoStats then
-            local data = LocalPlayer:FindFirstChild("Data")
-            local points = data and data:FindFirstChild("Points")
-            if points and points.Value > 0 then
-                pcall(function()
-                    CommF:InvokeServer("AddPoint", state.stat, 1)
-                end)
-            end
-            task.wait(0.25)
-        else
-            task.wait(0.4)
-        end
-    end
-end)
-
--- ============================================================
--- GUI
--- ============================================================
-
-local parentGui = (type(gethui) == "function" and gethui())
-    or LocalPlayer:WaitForChild("PlayerGui")
-
-local gui = Instance.new("ScreenGui")
-gui.Name = "BFStarter"
-gui.ResetOnSpawn = false
-gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-gui.Parent = parentGui
-
-local win = Instance.new("Frame")
-win.Size = UDim2.new(0, 260, 0, 420)
-win.Position = UDim2.new(0, 24, 0, 120)
-win.BackgroundColor3 = Color3.fromRGB(18, 18, 24)
-win.BorderSizePixel = 0
-win.Active = true
-win.Draggable = true
-win.Parent = gui
-
-local winCorner = Instance.new("UICorner")
-winCorner.CornerRadius = UDim.new(0, 10)
-winCorner.Parent = win
-
-local header = Instance.new("TextLabel")
-header.Size = UDim2.new(1, 0, 0, 34)
-header.BackgroundColor3 = Color3.fromRGB(26, 26, 36)
-header.BorderSizePixel = 0
-header.Text = "  Blox Fruits Starter"
-header.Font = Enum.Font.GothamBold
-header.TextSize = 14
-header.TextColor3 = Color3.fromRGB(240, 240, 248)
-header.TextXAlignment = Enum.TextXAlignment.Left
-header.Parent = win
-
-local headerCorner = Instance.new("UICorner")
-headerCorner.CornerRadius = UDim.new(0, 10)
-headerCorner.Parent = header
-
-local body = Instance.new("Frame")
-body.Position = UDim2.new(0, 0, 0, 38)
-body.Size = UDim2.new(1, 0, 1, -38)
-body.BackgroundTransparency = 1
-body.Parent = win
-
-local layout = Instance.new("UIListLayout")
-layout.Padding = UDim.new(0, 6)
-layout.SortOrder = Enum.SortOrder.LayoutOrder
-layout.HorizontalAlignment = Enum.HorizontalAlignment.Center
-layout.Parent = body
-
-local order = 0
-local function nextOrder()
-    order = order + 1
-    return order
-end
-
-local function makeButton(text)
-    local b = Instance.new("TextButton")
-    b.Size = UDim2.new(1, -20, 0, 28)
-    b.BackgroundColor3 = Color3.fromRGB(36, 36, 48)
-    b.BorderSizePixel = 0
-    b.AutoButtonColor = true
-    b.Text = text
-    b.Font = Enum.Font.GothamMedium
-    b.TextSize = 13
-    b.TextColor3 = Color3.fromRGB(232, 232, 240)
-    b.TextXAlignment = Enum.TextXAlignment.Left
-    b.LayoutOrder = nextOrder()
-    b.Parent = body
-
-    local c = Instance.new("UICorner")
-    c.CornerRadius = UDim.new(0, 6)
-    c.Parent = b
-
-    local p = Instance.new("UIPadding")
-    p.PaddingLeft = UDim.new(0, 10)
-    p.Parent = b
-
-    return b
-end
-
-local toggleButtons = {}
-
-local function refreshToggles()
-    for key, info in pairs(toggleButtons) do
-        local on = state[key] and true or false
-        info.button.Text = info.label .. (on and "  [ON]" or "  [OFF]")
-        info.button.BackgroundColor3 = on
-            and Color3.fromRGB(26, 105, 70)
-            or Color3.fromRGB(36, 36, 48)
-    end
-end
-
-local function bindToggle(key, label, onChange)
-    local b = makeButton(label)
-    toggleButtons[key] = { button = b, label = label }
-    b.MouseButton1Click:Connect(function()
-        state[key] = not state[key]
-        if onChange then onChange(state[key]) end
-        refreshToggles()
     end)
-    refreshToggles()
-    return b
+
+    task.spawn(function()
+        while state.running do
+            if state.autoHaki and alive() then
+                local char = LocalPlayer.Character
+                if char and not char:FindFirstChild("HasBuso") and CommF then
+                    pcall(function() CommF:InvokeServer("Buso") end)
+                end
+            end
+            task.wait(0.5)
+        end
+    end)
+
+    task.spawn(function()
+        while state.running do
+            if state.autoStats then
+                local data = LocalPlayer:FindFirstChild("Data")
+                local points = data and data:FindFirstChild("Points")
+                if points and points.Value > 0 and CommF then
+                    pcall(function()
+                        CommF:InvokeServer("AddPoint", state.stat, 1)
+                    end)
+                end
+                task.wait(0.25)
+            else
+                task.wait(0.4)
+            end
+        end
+    end)
 end
 
-bindToggle("autoFarm", "Auto Farm Level", function()
-    farm.lastStartAttempt = 0
-end)
-bindToggle("autoHaki", "Auto Haki")
-bindToggle("autoChest", "Auto Chests")
-bindToggle("autoFruit", "Auto Grab Fruit")
-bindToggle("autoStats", "Auto Stats")
+-- ============================================================
+-- STOP / UNLOAD
+-- ============================================================
 
-local statButton = makeButton("Stat: " .. state.stat)
-statButton.MouseButton1Click:Connect(function()
-    local i = table.find(STAT_LIST, state.stat) or 1
-    state.stat = STAT_LIST[(i % #STAT_LIST) + 1]
-    statButton.Text = "Stat: " .. state.stat
-end)
-
-bindToggle("esp", "Player ESP", function(on)
-    local ok = setESP(on)
-    if not ok then state.esp = false end
-end)
-bindToggle("antiAfk", "Anti AFK", function(on)
-    setAntiAfk(on)
-end)
-
-local statusLabel = Instance.new("TextLabel")
-statusLabel.LayoutOrder = nextOrder()
-statusLabel.Size = UDim2.new(1, -20, 0, 46)
-statusLabel.BackgroundTransparency = 1
-statusLabel.Text = "Status: ready"
-statusLabel.Font = Enum.Font.Gotham
-statusLabel.TextSize = 12
-statusLabel.TextColor3 = Color3.fromRGB(170, 175, 190)
-statusLabel.TextWrapped = true
-statusLabel.TextXAlignment = Enum.TextXAlignment.Left
-statusLabel.TextYAlignment = Enum.TextYAlignment.Top
-statusLabel.Parent = body
-
-local function stop()
+stop = function()
     state.running = false
-    pcall(setESP, false)
-    pcall(setAntiAfk, false)
+    state.ready = false
+    pcall(function() if setESP then setESP(false) end end)
+    pcall(function() if setAntiAfk then setAntiAfk(false) end end)
+    pcall(function() if renderConn then renderConn:Disconnect() end end)
     pcall(function() gui:Destroy() end)
     getgenv().BFStarterLoaded = nil
     print("[BF] stopped")
 end
 
-local unloadButton = makeButton("Unload Script")
-unloadButton.BackgroundColor3 = Color3.fromRGB(95, 32, 36)
-unloadButton.MouseButton1Click:Connect(stop)
+-- ============================================================
+-- BOOT — remotes/modules background me load hote hain
+-- ============================================================
 
 task.spawn(function()
-    while state.running do
-        if statusLabel and statusLabel.Parent then
-            statusLabel.Text = "Status: " .. state.status
+    local ok, err = pcall(function()
+        state.status = "Loading game..."
+
+        if not game:IsLoaded() then
+            local loadedOk = pcall(function() game.Loaded:Wait() end)
+            if not loadedOk then task.wait(1) end
         end
-        task.wait(0.2)
+
+        state.status = "Loading remotes..."
+        local remotes
+        for _ = 1, 20 do
+            remotes = ReplicatedStorage:FindFirstChild("Remotes")
+            if remotes then break end
+            task.wait(0.5)
+        end
+        if remotes then
+            for _ = 1, 20 do
+                CommF = remotes:FindFirstChild("CommF_")
+                if CommF then break end
+                task.wait(0.5)
+            end
+        end
+
+        state.status = "Loading modules..."
+        local questsObj = ReplicatedStorage:WaitForChild("Quests", 8)
+        if questsObj then
+            local qok, qmod = pcall(require, questsObj)
+            if qok and type(qmod) == "table" then
+                QuestsModule = qmod
+            else
+                warn("[BF] Quests module load fail:", qmod)
+            end
+        end
+
+        local guideObj = ReplicatedStorage:WaitForChild("GuideModule", 8)
+        if guideObj then
+            local gok, gmod = pcall(require, guideObj)
+            if gok and type(gmod) == "table" then
+                local data = gmod.Data or {}
+                NPC_MAP = data.NPCs or data.NPCList or {}
+            end
+        end
+
+        local issues = {}
+        if not SEA then
+            table.insert(issues, "PlaceId " .. tostring(game.PlaceId) .. " unknown")
+        end
+        if not CommF then
+            table.insert(issues, "CommF_ missing")
+        end
+        if not QuestsModule then
+            table.insert(issues, "Quests missing")
+        end
+
+        state.ready = true
+        if #issues > 0 then
+            warn("[BF] boot issues: " .. table.concat(issues, ", "))
+            state.status = "Boot issue: " .. table.concat(issues, ", ")
+        else
+            state.status = "Ready (Sea " .. tostring(SEA) .. ")"
+        end
+        print("[BF] boot done | Sea=" .. tostring(SEA) .. " | CommF=" .. tostring(CommF ~= nil)
+            .. " | Quests=" .. tostring(QuestsModule ~= nil) .. " | NPCs=" .. tostring(next(NPC_MAP) ~= nil))
+    end)
+
+    if not ok then
+        warn("[BF] boot error:", err)
+        state.status = "Boot error: " .. tostring(err)
+        state.ready = true
     end
+
+    startLoops()
 end)
 
 getgenv().BFStarterLoaded = true
 getgenv().BFStarter = { stop = stop, state = state }
 
-print("[BF] Blox Fruits Starter loaded | Sea " .. SEA .. " | stop: getgenv().BFStarter.stop()")
+print("[BF] Blox Fruits Starter ready | PlaceId=" .. tostring(game.PlaceId) .. " | stop: getgenv().BFStarter.stop()")
