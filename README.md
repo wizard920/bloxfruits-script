@@ -32,3 +32,17 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/wizard920/bloxfruits-
 
 - Sirf Blox Fruits places pe chalta hai: `2753915549` (Sea 1), `4442272183` (Sea 2), `7449423635` (Sea 3).
 - Game update se remote/module names badal sakte hain; `recon.lua` + `remote_spy.lua` usi game me chala ke structure verify karo.
+
+## Luck Hunter (`luck.lua`)
+
+Blox Fruits me fruit ka result server decide karta hai (client-side 100x luck fake hai). Ye script real chances maximise karta hai:
+
+`lua
+loadstring(game:HttpGet("https://raw.githubusercontent.com/wizard920/bloxfruits-script/refs/heads/main/luck.lua"))()
+` 
+
+- Auto Gacha Roll — Zioles (`Cousin`, `Buy`), money/level/cooldown check, result detect, 2h cooldown track
+- Auto Store Fruits — `StoreFruit` (OriginalName attr / key fallback)
+- Mythical / Dragon Sniper — world spawn pe teleport + toast alert
+- Server Hop — naya public server
+- Stop: `getgenv().BFLuck.stop()`
